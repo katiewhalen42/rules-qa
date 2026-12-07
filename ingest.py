@@ -1,6 +1,9 @@
+import json
 import re
+from pathlib import Path
 
 from pydantic import BaseModel
+
 
 class Rule(BaseModel):
     rule_id: str
@@ -8,28 +11,58 @@ class Rule(BaseModel):
     text: str
     examples: list[str] = []
 
-    def __init__(self, rule_id: str, section: str, text: str, examples: list[str] = []):
-        self.rule_id = rule_id
-        self.section = section
-        self.text = text
-        self.examples = examples
-
+HEADER_REGEX = re.compile(r'\d\. .*')
 SECTION_REGEX = re.compile(r'\d{3}\. .*')
-RULE_REGEX = re.compile(r'\d{3}\.\d+[A-Za-z.] .*')
+RULE_REGEX = re.compile(r'(\d{3})\.(\d+)([a-z]{0,2})\.? (.*)')
 
-with open('comp_rules.txt', 'r') as file:
-    rules = []
-    currentSection = None
-    inTOC = True
+def parse_rules(file_path: Path) -> list[Rule]:
+    rules: list[Rule] = []
+    current_section: str | None = None
+    in_toc = True
+    continuations: list[str] = []
 
-    for line in file:
-        if line != '\n':
-            if inTOC: # Skip lines in the table of contents until 'Credits' is found
-                if line == 'Credits':
-                    inTOC = False
+    with file_path.open(encoding="utf-8") as file:
+        for line in file:
+            line = line.strip()
+            if not line:
+                continue
+
+            if in_toc:
+                if line == "Credits":
+                    in_toc = False
+                continue
+
+            if line == "Glossary":
+                break
+
+            if HEADER_REGEX.fullmatch(line):
+                continue
+            if SECTION_REGEX.fullmatch(line):
+                current_section = line
+            elif m := RULE_REGEX.match(line):
+                section_num, rule_num, letter, text = m.groups()
+                rule_id = f"{section_num}.{rule_num}{letter}"
+                rules.append(
+                    Rule(rule_id=rule_id, section=current_section, text=text)
+                )
+            elif line.startswith("Example:"):
+                if not rules:
+                    raise ValueError(f"Example found before any rule: {line}")
+                rules[-1].examples.append(line[len("Example:"):].strip())
             else:
-                if SECTION_REGEX.match(line):
-                    currentSection = line.strip()
-                elif RULE_REGEX.match(line):
-                    rule_id, rest = line.split(' ', 1)
-                    rules.append(Rule(rule_id=rule_id, section=currentSection, text=rest))
+                continuations.append(line)
+                rules[-1].text += " " + line
+
+    if continuations:
+        print(f"Continuations: {len(continuations)}")
+        for l in continuations:
+            print("  ", l)
+    return rules
+
+
+DATA_DIR = Path(__file__).parent / "data"
+
+if __name__ == "__main__":
+    rules = parse_rules(DATA_DIR / "comp_rules.txt")
+    with (DATA_DIR / "comp_rules.json").open("w", encoding="utf-8") as json_file:
+        json.dump([r.model_dump() for r in rules], json_file, indent=2, ensure_ascii=False)
