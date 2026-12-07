@@ -10,10 +10,13 @@ class Rule(BaseModel):
     section: str
     text: str
     examples: list[str] = []
+    is_heading: bool = False
+    heading: str | None = None
 
 HEADER_REGEX = re.compile(r'\d\. .*')
 SECTION_REGEX = re.compile(r'\d{3}\. .*')
 RULE_REGEX = re.compile(r'(\d{3})\.(\d+)([a-z]{0,2})\.? (.*)')
+MAX_HEADING_WORDS = 5
 
 def parse_rules(file_path: Path) -> list[Rule]:
     rules: list[Rule] = []
@@ -52,6 +55,21 @@ def parse_rules(file_path: Path) -> list[Rule]:
             else:
                 continuations.append(line)
                 rules[-1].text += " " + line
+
+    rules_by_id = {rule.rule_id: rule for rule in rules}
+    for rule in rules:
+        if rule.rule_id[-1].isdigit():
+            rule.is_heading = (
+                0 < len(rule.text.split()) <= MAX_HEADING_WORDS
+                and not any(mark in rule.text for mark in ".!?;:")
+            )
+
+    for rule in rules:
+        parent_id = rule.rule_id.rstrip("abcdefghijklmnopqrstuvwxyz")
+        if parent_id != rule.rule_id:
+            parent = rules_by_id.get(parent_id)
+            if parent is not None and parent.is_heading:
+                rule.heading = parent.text
 
     if continuations:
         print(f"Continuations: {len(continuations)}")
